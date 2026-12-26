@@ -1065,7 +1065,31 @@ const test = {
       errors: [
         "Expected object keys to be in ascending order. 'a' should be before 'b'.",
       ],
-      output: 'var obj = { // on b\n  a:2, // on a\n  b:1,\n}',
+      output: null,
+    },
+    {
+      code: 'var obj = {\n  b:1\n  , // after a lone comma\n  a:2\n}',
+      errors: [
+        "Expected object keys to be in ascending order. 'a' should be before 'b'.",
+      ],
+      output: null,
+    },
+    // a comment that switches rules for the lines after it stays where it is
+    {
+      code: 'var obj = {\n  /* eslint-disable no-undef */\n  b:x,\n  /* eslint-enable no-undef */\n  a:2,\n}',
+      errors: [
+        "Expected object keys to be in ascending order. 'a' should be before 'b'.",
+      ],
+      output: null,
+    },
+    // a comment for one line moves with its key
+    {
+      code: 'var obj = {\n  // eslint-disable-next-line no-undef\n  b:x,\n  a:2, // eslint-disable-line no-undef\n}',
+      errors: [
+        "Expected object keys to be in ascending order. 'a' should be before 'b'.",
+      ],
+      output:
+        'var obj = {\n  a:2, // eslint-disable-line no-undef\n  // eslint-disable-next-line no-undef\n  b:x,\n}',
     },
     {
       code: 'var obj = {\n  b:1 /* before the comma */,\n  a:2,\n}',

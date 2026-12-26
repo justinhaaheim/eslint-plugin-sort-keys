@@ -208,10 +208,15 @@ const moveProperty = (thisNode, toNode, fixer, src) => {
   return fixes
 }
 // moveProperty() cuts and pastes comments by position. That is only safe when
-// every property starts its own line, and only whole comments follow it, or the
-// opening brace, on that line. Without comments between the properties, any
-// layout is safe.
+// every property starts its own line, only whole comments follow it on that
+// line, and no comment follows the opening brace. Without comments between the
+// properties, any layout is safe.
 const canMoveComments = (objectNode, src) => {
+  // These switch rules for all lines after them, so their order matters
+  const switchesRules = c => /^\s*eslint-(disable|enable)(\s|$)/.test(c.value)
+  if (src.getCommentsInside(objectNode).some(switchesRules)) {
+    return false
+  }
   const props = objectNode.properties
   const hasComments =
     src.getCommentsBefore(src.getLastToken(objectNode)).length > 0 ||
@@ -235,14 +240,19 @@ const canMoveComments = (objectNode, src) => {
     }
     return next.loc.start.line !== line
   }
+  const brace = src.getFirstToken(objectNode)
+  const afterBrace = src.getTokenAfter(brace, withComments)
   return (
-    isLastOnLine(src.getFirstToken(objectNode)) &&
+    afterBrace.loc.start.line !== brace.loc.start.line &&
     props.every(p => {
       const before = src.getTokenBefore(p, withComments)
       const after = src.getTokenAfter(p)
       const hasComma = after.value === ','
-      // A comment between the property and its comma
-      if (hasComma && src.getCommentsAfter(p).length > 0) {
+      if (
+        hasComma &&
+        (src.getCommentsAfter(p).length > 0 ||
+          after.loc.start.line !== p.loc.end.line)
+      ) {
         return false
       }
       return (
