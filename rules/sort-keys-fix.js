@@ -49,6 +49,7 @@ module.exports = {
     const isValidOrder =
       isValidOrders[order + (insensitive ? 'I' : '') + (natural ? 'N' : '')]
     const minKeys = Number(options && options.minKeys) || 2
+    const handledObjects = new WeakSet()
     // The stack to save the previous property's name for each object literals
     let stack = null
     // Shared SpreadElement for ExperimentalSpreadProperty
@@ -84,10 +85,10 @@ module.exports = {
         const prevNode = stack.prevNode
         const thisName = getPropertyName(node)
 
-        if (thisName !== null) {
-          stack.prevName = thisName
-          stack.prevNode = node || prevNode
-        }
+        // A key only known at run time may equal any other key, and the last
+        // one wins. So it is a barrier, like a spread: nothing moves across it.
+        stack.prevName = thisName
+        stack.prevNode = node || prevNode
 
         if (prevName === null || thisName === null) {
           return
@@ -106,23 +107,23 @@ module.exports = {
               natural: natural ? 'natural ' : '',
             },
             fix(fixer) {
-              // Check if already sorted
-              if (
-                node.parent.__alreadySorted ||
-                node.parent.properties.__alreadySorted
-              ) {
+              // The first report of an object fixes all of it
+              if (handledObjects.has(node.parent)) {
                 return []
               }
-              node.parent.__alreadySorted = true
-              node.parent.properties.__alreadySorted = true
-              //
+              handledObjects.add(node.parent)
+              // Report without a fix when moving a comment could swallow code
               const src = ctx.getSourceCode()
+              if (!canMoveComments(node.parent, src)) {
+                return []
+              }
               const props = node.parent.properties
-              // Split into parts on each spread operator (empty key)
+              // Split into parts on each spread operator (empty key) and on
+              // each key that is only known at run time
               const parts = []
               let part = []
               props.forEach(p => {
-                if (!p.key) {
+                if (!p.key || getPropertyName(p) === null) {
                   parts.push(part)
                   part = []
                 } else {
@@ -135,7 +136,11 @@ module.exports = {
                 part.sort((p1, p2) => {
                   const n1 = getPropertyName(p1)
                   const n2 = getPropertyName(p2)
-                  if (insensitive && n1.toLowerCase() === n2.toLowerCase()) {
+                  // Equal keys keep their order: the last one wins
+                  if (
+                    n1 === n2 ||
+                    (insensitive && n1.toLowerCase() === n2.toLowerCase())
+                  ) {
                     return 0
                   }
                   return isValidOrder(n1, n2) ? -1 : 1
@@ -202,6 +207,61 @@ const moveProperty = (thisNode, toNode, fixer, src) => {
   }
   return fixes
 }
+// moveProperty() cuts and pastes comments by position. That is only safe when
+// every property starts its own line, only whole comments follow it on that
+// line, and no comment follows the opening brace. Without comments between the
+// properties, any layout is safe.
+const canMoveComments = (objectNode, src) => {
+  // These switch rules for all lines after them, so their order matters
+  const switchesRules = c => /^\s*eslint-(disable|enable)(\s|$)/.test(c.value)
+  if (src.getCommentsInside(objectNode).some(switchesRules)) {
+    return false
+  }
+  const props = objectNode.properties
+  const hasComments =
+    src.getCommentsBefore(src.getLastToken(objectNode)).length > 0 ||
+    props.some(
+      p =>
+        src.getCommentsBefore(p).length > 0 ||
+        src.getCommentsAfter(p).length > 0,
+    )
+  if (!hasComments) {
+    return true
+  }
+  const withComments = { includeComments: true }
+  const isLastOnLine = token => {
+    const line = token.loc.end.line
+    let next = src.getTokenAfter(token, withComments)
+    while (/^(Block|Line)$/.test(next.type) && next.loc.start.line === line) {
+      if (next.loc.end.line !== line) {
+        return false
+      }
+      next = src.getTokenAfter(next, withComments)
+    }
+    return next.loc.start.line !== line
+  }
+  const brace = src.getFirstToken(objectNode)
+  const afterBrace = src.getTokenAfter(brace, withComments)
+  return (
+    afterBrace.loc.start.line !== brace.loc.start.line &&
+    props.every(p => {
+      const before = src.getTokenBefore(p, withComments)
+      const after = src.getTokenAfter(p)
+      const hasComma = after.value === ','
+      if (
+        hasComma &&
+        (src.getCommentsAfter(p).length > 0 ||
+          after.loc.start.line !== p.loc.end.line)
+      ) {
+        return false
+      }
+      return (
+        before.loc.end.line !== p.loc.start.line &&
+        isLastOnLine(hasComma ? after : p)
+      )
+    })
+  )
+}
 const findTokenPrevLine = (node, src) => {
   let t = src.getTokenBefore(node)
   while (true) {
@@ -257,5 +317,6 @@ const getPropertyName = node => {
       }
       break
   }
-  return (node.key && node.key.name) || null
+  // A computed key whose name is not known here, such as [kind] or [a.b]
+  return null
 }

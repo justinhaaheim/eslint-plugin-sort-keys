@@ -264,6 +264,28 @@ const test = {
       options: ['desc'],
       parserOptions: { ecmaVersion: 2018 },
     },
+    // keys are not compared across a key that is only known at run time
+    {
+      code: "var obj = {a:1, [b+c]:2, '':3}",
+      parserOptions: { ecmaVersion: 2018 },
+    },
+    {
+      code: "var obj = {'':1, [b+c]:2, a:3}",
+      options: ['desc'],
+      parserOptions: { ecmaVersion: 2018 },
+    },
+    {
+      code: 'var obj = {a:1, b:3, [a]: -1, c:2}',
+      parserOptions: { ecmaVersion: 2018 },
+    },
+    {
+      code: 'var obj = {output:0, [kind]:1}',
+      parserOptions: { ecmaVersion: 2018 },
+    },
+    {
+      code: 'var obj = {b:1, [a.b]:2, a:3}',
+      parserOptions: { ecmaVersion: 2018 },
+    },
     {
       code: 'var obj = {a:1, ...z, b:1}',
       options: [],
@@ -993,38 +1015,95 @@ const test = {
       output: `var obj = {...z, a:2, '':1}`,
     },
     {
-      code: "var obj = {a:1, [b+c]:2, '':3}",
-      parserOptions: { ecmaVersion: 2018 },
-      errors: [
-        "Expected object keys to be in ascending order. '' should be before 'a'.",
-      ],
-      output: "var obj = {'':3, a:1, [b+c]:2}",
-    },
-    {
-      code: "var obj = {'':1, [b+c]:2, a:3}",
-      options: ['desc'],
-      parserOptions: { ecmaVersion: 2018 },
-      errors: [
-        "Expected object keys to be in descending order. 'a' should be before ''.",
-      ],
-      output: "var obj = {[b+c]:2, a:3, '':1}",
-    },
-    {
       code: "var obj = {b:1, [f()]:2, '':3, a:4}",
       options: ['desc'],
       parserOptions: { ecmaVersion: 2018 },
       errors: [
         "Expected object keys to be in descending order. 'a' should be before ''.",
       ],
-      output: `var obj = {b:1, a:4, '':3, [f()]:2}`,
+      output: `var obj = {b:1, [f()]:2, a:4, '':3}`,
     },
+    // a computed key stays where it is, and the keys around it are sorted
     {
-      code: 'var obj = {a:1, b:3, [a]: -1, c:2}',
+      code: 'var obj = {b:1, a:2, [k]:3, d:4, c:5}',
       parserOptions: { ecmaVersion: 2018 },
       errors: [
         "Expected object keys to be in ascending order. 'a' should be before 'b'.",
+        "Expected object keys to be in ascending order. 'c' should be before 'd'.",
       ],
-      output: 'var obj = {[a]: -1, a:1, b:3, c:2}',
+      output: 'var obj = {a:2, b:1, [k]:3, c:5, d:4}',
+    },
+    // a computed key with a known name is sorted like any other
+    {
+      code: "var obj = {b:1, ['a']:2, [`_`]:3}",
+      parserOptions: { ecmaVersion: 2018 },
+      errors: [
+        "Expected object keys to be in ascending order. 'a' should be before 'b'.",
+        "Expected object keys to be in ascending order. '_' should be before 'a'.",
+      ],
+      output: "var obj = {[`_`]:3, ['a']:2, b:1}",
+    },
+    // the last of two equal keys wins, so they keep their order
+    {
+      code: "var obj = {b:1, a:2, 'b':3, a:4}",
+      errors: [
+        "Expected object keys to be in ascending order. 'a' should be before 'b'.",
+        "Expected object keys to be in ascending order. 'a' should be before 'b'.",
+      ],
+      output: "var obj = {a:2, a:4, b:1, 'b':3}",
+    },
+    // a comment that shares a line with other code is reported without a fix
+    {
+      code: 'var obj = {\n  b:1, /* on a */ a:2,\n}',
+      errors: [
+        "Expected object keys to be in ascending order. 'a' should be before 'b'.",
+      ],
+      output: null,
+    },
+    {
+      code: 'var obj = { // on b\n  b:1,\n  a:2, // on a\n}',
+      errors: [
+        "Expected object keys to be in ascending order. 'a' should be before 'b'.",
+      ],
+      output: null,
+    },
+    {
+      code: 'var obj = {\n  b:1\n  , // after a lone comma\n  a:2\n}',
+      errors: [
+        "Expected object keys to be in ascending order. 'a' should be before 'b'.",
+      ],
+      output: null,
+    },
+    // a comment that switches rules for the lines after it stays where it is
+    {
+      code: 'var obj = {\n  /* eslint-disable no-undef */\n  b:x,\n  /* eslint-enable no-undef */\n  a:2,\n}',
+      errors: [
+        "Expected object keys to be in ascending order. 'a' should be before 'b'.",
+      ],
+      output: null,
+    },
+    // a comment for one line moves with its key
+    {
+      code: 'var obj = {\n  // eslint-disable-next-line no-undef\n  b:x,\n  a:2, // eslint-disable-line no-undef\n}',
+      errors: [
+        "Expected object keys to be in ascending order. 'a' should be before 'b'.",
+      ],
+      output:
+        'var obj = {\n  a:2, // eslint-disable-line no-undef\n  // eslint-disable-next-line no-undef\n  b:x,\n}',
+    },
+    {
+      code: 'var obj = {\n  b:1 /* before the comma */,\n  a:2,\n}',
+      errors: [
+        "Expected object keys to be in ascending order. 'a' should be before 'b'.",
+      ],
+      output: null,
+    },
+    {
+      code: 'var obj = {\n  b:1, /* two\n  lines */\n  a:2,\n}',
+      errors: [
+        "Expected object keys to be in ascending order. 'a' should be before 'b'.",
+      ],
+      output: null,
     },
     {
       code: 'var obj = {\n  a:1,\n  _:2, // comment\n  b:3\n}',
@@ -1067,7 +1146,7 @@ const test = {
       errors: [
         "Expected object keys to be in ascending order. '_' should be before 'b'.",
       ],
-      output: 'var obj = {\n  _:2, // comment\n  a:1,\n  b:3\n,}',
+      output: null,
     },
     {
       code: 'var obj = {\n  // comment\n  // comment 2\n  a:1,\n  _:2,\n  b:3\n}',
@@ -1085,14 +1164,12 @@ const test = {
       output:
         'var obj = {\n  _:2,\n  /* comment\n  comment 2 */\n  a:1,\n  b:3\n}',
     },
-    // TODO
     {
       code: 'var obj = {/* comment\n  comment 2 */ // comment 3\n  a:1,\n  _:2,\n  b:3\n}',
       errors: [
         "Expected object keys to be in ascending order. '_' should be before 'a'.",
       ],
-      output:
-        'var obj = {/* comment\n  comment 2 */ // comment 3\n  _:2,\n  a:1,\n  b:3\n}',
+      output: null,
     },
   ],
 }
@@ -1120,5 +1197,39 @@ describe('Autofix tests', () => {
     })
 
     expect(actual.output).toEqual('var obj = {a:1, b:1, c:{x:1, y:1}}')
+  })
+
+  it('should look at each object only once', () => {
+    const keys = Array.from({ length: 200 }, (_, i) => `k${999 - i}`)
+    const code = `var obj = {\n${keys.map(k => `${k}:1, // ${k}\n`).join('')}}`
+    let lookups = 0
+    linter.defineRule('counting', {
+      ...rule,
+      create: ctx => {
+        const src = ctx.getSourceCode()
+        const counting = new Proxy(src, {
+          get: (target, name) => {
+            const value = target[name]
+            if (typeof value !== 'function') {
+              return value
+            }
+            return (...args) => {
+              lookups++
+              return value.apply(target, args)
+            }
+          },
+        })
+        return rule.create(
+          Object.create(ctx, {
+            getSourceCode: { value: () => counting },
+          }),
+        )
+      },
+    })
+
+    const messages = linter.verify(code, { rules: { counting: 1 } })
+
+    expect(messages).toHaveLength(199)
+    expect(lookups).toBeLessThan(200 * 50)
   })
 })
